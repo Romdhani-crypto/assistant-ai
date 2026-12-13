@@ -21,12 +21,16 @@ async function askGemini(question) {
     return "مفتاح Gemini موش موجود. تثبت من الإعدادات.";
   }
 
+  // Fast primary model + backup
   const models = [
-    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3.5-flash"
   ];
 
   for (const model of models) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2800);
+
     try {
       console.log("Trying Gemini model:", model);
 
@@ -48,11 +52,10 @@ async function askGemini(question) {
             parts: [{ text: question }]
           }],
           generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 400
+            maxOutputTokens: 250
           }
         }),
-        signal: AbortSignal.timeout(18000)
+        signal: controller.signal
       });
 
       const responseText = await response.text();
@@ -78,14 +81,20 @@ async function askGemini(question) {
         return answer;
       }
 
-      console.error("Gemini returned no text:", responseText);
+      console.error("Gemini returned empty response:", model);
 
     } catch (error) {
-      console.error(`Gemini ${model} error:`, error.message);
+      console.error(
+        `Gemini ${model} error:`,
+        error.name,
+        error.message
+      );
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
-  return "سامحني، Gemini ما جاوبنيش توا. عاود جرّب بعد شوية.";
+  return "سامحني، صار تأخير في الإجابة. عاود اسألني.";
 }
 
 function cleanForAlexa(text) {
@@ -114,7 +123,7 @@ const LaunchHandler = {
   }
 };
 
-// Gemini questions
+// Gemini
 const AskGeminiHandler = {
   canHandle(handlerInput) {
     const request = handlerInput.requestEnvelope.request;
@@ -124,14 +133,16 @@ const AskGeminiHandler = {
   },
 
   async handle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
-    const slots = request.intent?.slots || {};
+    const slots =
+      handlerInput.requestEnvelope.request.intent?.slots || {};
 
     const question =
       slots.question?.value ||
       slots.query?.value ||
       slots.searchQuery?.value ||
       "";
+
+    console.log("Alexa question received:", question);
 
     if (!question.trim()) {
       return handlerInput.responseBuilder
@@ -140,21 +151,19 @@ const AskGeminiHandler = {
         .getResponse();
     }
 
-    console.log("Alexa question received:", question);
-
     const answer = await askGemini(question);
     const safeAnswer = cleanForAlexa(answer);
 
     console.log("Sending answer to Alexa.");
 
     return handlerInput.responseBuilder
-      .speak(safeAnswer || "سامحني ما عنديش إجابة.")
+      .speak(safeAnswer)
       .reprompt("عندك سؤال آخر؟")
       .getResponse();
   }
 };
 
-// HelloWorldIntent
+// HelloWorld
 const HelloWorldHandler = {
   canHandle(handlerInput) {
     const request = handlerInput.requestEnvelope.request;
@@ -174,10 +183,10 @@ const HelloWorldHandler = {
 // Help
 const HelpHandler = {
   canHandle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
-
-    return request.type === "IntentRequest" &&
-      request.intent?.name === "AMAZON.HelpIntent";
+    return Alexa.getRequestType(handlerInput.requestEnvelope)
+      === "IntentRequest" &&
+      Alexa.getIntentName(handlerInput.requestEnvelope)
+      === "AMAZON.HelpIntent";
   },
 
   handle(handlerInput) {
@@ -188,14 +197,16 @@ const HelpHandler = {
   }
 };
 
-// Stop and Cancel
+// Stop / Cancel
 const StopHandler = {
   canHandle(handlerInput) {
     const request = handlerInput.requestEnvelope.request;
 
     return request.type === "IntentRequest" &&
-      ["AMAZON.StopIntent", "AMAZON.CancelIntent"]
-        .includes(request.intent?.name);
+      [
+        "AMAZON.StopIntent",
+        "AMAZON.CancelIntent"
+      ].includes(request.intent?.name);
   },
 
   handle(handlerInput) {
@@ -241,7 +252,7 @@ const FallbackRequestHandler = {
   }
 };
 
-// Errors
+// Error
 const ErrorHandler = {
   canHandle() {
     return true;
@@ -256,14 +267,14 @@ const ErrorHandler = {
   }
 };
 
-// Environment variables
+// Environment
 const skillId = process.env.ALEXA_SKILL_ID;
 
 if (!skillId) {
   throw new Error("ALEXA_SKILL_ID is missing");
 }
 
-// Build skill
+// Create skill
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(skillId)
   .addRequestHandlers(
@@ -278,7 +289,7 @@ const skill = Alexa.SkillBuilders.custom()
   .addErrorHandlers(ErrorHandler)
   .create();
 
-// Alexa adapter
+// Adapter
 const adapter = new ExpressAdapter(skill, true, true);
 
 // Health check
@@ -289,9 +300,10 @@ app.get("/", (req, res) => {
 // Alexa endpoint
 app.post("/", adapter.getRequestHandlers());
 
-// Start server
+// Server
 const PORT = process.env.PORT || 10000;
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log("Assistant AI server started on port " + PORT);
 });
+        
