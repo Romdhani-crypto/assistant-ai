@@ -76,10 +76,7 @@ async function askGemini(question) {
         return answer;
       }
 
-      console.error(
-        `Gemini ${model} returned no text:`,
-        JSON.stringify(data)
-      );
+      console.error("Gemini returned no text:", JSON.stringify(data));
 
     } catch (error) {
       console.error(`Gemini ${model} error:`, error.message);
@@ -89,7 +86,6 @@ async function askGemini(question) {
   return "سامحني، Gemini ما جاوبنيش توا. عاود جرّب بعد شوية.";
 }
 
-// تنظيف النص قبل ما Alexa تنطقو
 function cleanForAlexa(text) {
   return String(text)
     .replace(/```[\s\S]*?```/g, " ")
@@ -119,10 +115,10 @@ const LaunchHandler = {
 // Gemini questions
 const AskGeminiHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(handlerInput.requestEnvelope)
-      === "IntentRequest" &&
-      Alexa.getIntentName(handlerInput.requestEnvelope)
-      === "AskGeminiIntent";
+    const request = handlerInput.requestEnvelope.request;
+
+    return request.type === "IntentRequest" &&
+      request.intent?.name === "AskGeminiIntent";
   },
 
   async handle(handlerInput) {
@@ -152,10 +148,10 @@ const AskGeminiHandler = {
 // Help
 const HelpHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(handlerInput.requestEnvelope)
-      === "IntentRequest" &&
-      Alexa.getIntentName(handlerInput.requestEnvelope)
-      === "AMAZON.HelpIntent";
+    const request = handlerInput.requestEnvelope.request;
+
+    return request.type === "IntentRequest" &&
+      request.intent?.name === "AMAZON.HelpIntent";
   },
 
   handle(handlerInput) {
@@ -169,16 +165,11 @@ const HelpHandler = {
 // Stop and Cancel
 const StopHandler = {
   canHandle(handlerInput) {
-    const type = Alexa.getRequestType(handlerInput.requestEnvelope);
+    const request = handlerInput.requestEnvelope.request;
 
-    if (type !== "IntentRequest") {
-      return false;
-    }
-
-    const name = Alexa.getIntentName(handlerInput.requestEnvelope);
-
-    return name === "AMAZON.StopIntent" ||
-      name === "AMAZON.CancelIntent";
+    return request.type === "IntentRequest" &&
+      ["AMAZON.StopIntent", "AMAZON.CancelIntent"]
+        .includes(request.intent?.name);
   },
 
   handle(handlerInput) {
@@ -192,13 +183,35 @@ const StopHandler = {
 // Session ended
 const SessionEndedHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(handlerInput.requestEnvelope)
+    return handlerInput.requestEnvelope.request.type
       === "SessionEndedRequest";
   },
 
   handle(handlerInput) {
     console.log("Alexa session ended.");
     return handlerInput.responseBuilder.getResponse();
+  }
+};
+
+// Catch all other requests
+const FallbackRequestHandler = {
+  canHandle() {
+    return true;
+  },
+
+  handle(handlerInput) {
+    const request = handlerInput.requestEnvelope.request;
+
+    console.log("UNHANDLED REQUEST:", JSON.stringify({
+      type: request.type,
+      intent: request.intent?.name,
+      slots: request.intent?.slots
+    }));
+
+    return handlerInput.responseBuilder
+      .speak("ما فهمتش الطلب. عاود قولي بطريقة أخرى.")
+      .reprompt("شنوة تحب تسألني؟")
+      .getResponse();
   }
 };
 
@@ -232,12 +245,13 @@ const skill = Alexa.SkillBuilders.custom()
     AskGeminiHandler,
     HelpHandler,
     StopHandler,
-    SessionEndedHandler
+    SessionEndedHandler,
+    FallbackRequestHandler
   )
   .addErrorHandlers(ErrorHandler)
   .create();
 
-// Security: verify Alexa signature and timestamp
+// Verify Alexa signature and timestamp
 const adapter = new ExpressAdapter(skill, true, true);
 
 // Health check
