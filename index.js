@@ -10,13 +10,15 @@ const SYSTEM_PROMPT = `
 تحدث دائما باللهجة التونسية اليومية.
 جاوب بطريقة طبيعية ومباشرة ومختصرة.
 استعمل الفرنسية أو الإنجليزية فقط عند الضرورة.
+تجنب Markdown والرموز الغريبة.
 `;
 
 async function askGemini(question) {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
-    return "مفتاح Gemini موش موجود.";
+    console.error("GEMINI_API_KEY is missing");
+    return "مفتاح Gemini موش موجود. تثبت من الإعدادات.";
   }
 
   const models = [
@@ -26,10 +28,10 @@ async function askGemini(question) {
 
   for (const model of models) {
     try {
+      console.log("Trying Gemini model:", model);
+
       const url =
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-        model +
-        ":generateContent";
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
       const response = await fetch(url, {
         method: "POST",
@@ -44,31 +46,62 @@ async function askGemini(question) {
           contents: [{
             role: "user",
             parts: [{ text: question }]
-          }]
+          }],
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 500
+          }
         })
       });
 
+      const responseText = await response.text();
+
       if (!response.ok) {
+        console.error(
+          `Gemini ${model} HTTP ${response.status}:`,
+          responseText
+        );
         continue;
       }
 
-      const data = await response.json();
+      const data = JSON.parse(responseText);
 
       const answer = data.candidates?.[0]?.content?.parts
         ?.map(part => part.text || "")
-        .join("");
+        .join("")
+        .trim();
 
-      if (answer && answer.trim()) {
-        return answer.trim();
+      if (answer) {
+        console.log("Gemini response received:", model);
+        return answer;
       }
+
+      console.error(
+        `Gemini ${model} returned no text:`,
+        JSON.stringify(data)
+      );
+
     } catch (error) {
-      console.error("Gemini error:", error.message);
+      console.error(`Gemini ${model} error:`, error.message);
     }
   }
 
-  return "سامحني، ما نجمتش نجاوبك توا. عاود جرّب بعد شوية.";
+  return "سامحني، Gemini ما جاوبنيش توا. عاود جرّب بعد شوية.";
 }
 
+// تنظيف النص قبل ما Alexa تنطقو
+function cleanForAlexa(text) {
+  return String(text)
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*_#`~]/g, "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&/g, " و ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 7000);
+}
+
+// Launch
 const LaunchHandler = {
   canHandle(handlerInput) {
     return Alexa.getRequestType(handlerInput.requestEnvelope)
@@ -83,6 +116,7 @@ const LaunchHandler = {
   }
 };
 
+// Gemini questions
 const AskGeminiHandler = {
   canHandle(handlerInput) {
     return Alexa.getRequestType(handlerInput.requestEnvelope)
@@ -103,15 +137,19 @@ const AskGeminiHandler = {
         .getResponse();
     }
 
+    console.log("Alexa question received:", question);
+
     const answer = await askGemini(question);
+    const safeAnswer = cleanForAlexa(answer);
 
     return handlerInput.responseBuilder
-      .speak(answer)
+      .speak(safeAnswer)
       .reprompt("عندك سؤال آخر؟")
       .getResponse();
   }
 };
 
+// Help
 const HelpHandler = {
   canHandle(handlerInput) {
     return Alexa.getRequestType(handlerInput.requestEnvelope)
@@ -128,14 +166,19 @@ const HelpHandler = {
   }
 };
 
+// Stop and Cancel
 const StopHandler = {
   canHandle(handlerInput) {
     const type = Alexa.getRequestType(handlerInput.requestEnvelope);
+
+    if (type !== "IntentRequest") {
+      return false;
+    }
+
     const name = Alexa.getIntentName(handlerInput.requestEnvelope);
 
-    return type === "IntentRequest" &&
-      (name === "AMAZON.StopIntent" ||
-       name === "AMAZON.CancelIntent");
+    return name === "AMAZON.StopIntent" ||
+      name === "AMAZON.CancelIntent";
   },
 
   handle(handlerInput) {
@@ -146,6 +189,7 @@ const StopHandler = {
   }
 };
 
+// Session ended
 const SessionEndedHandler = {
   canHandle(handlerInput) {
     return Alexa.getRequestType(handlerInput.requestEnvelope)
@@ -153,10 +197,12 @@ const SessionEndedHandler = {
   },
 
   handle(handlerInput) {
+    console.log("Alexa session ended.");
     return handlerInput.responseBuilder.getResponse();
   }
 };
 
+// Errors
 const ErrorHandler = {
   canHandle() {
     return true;
@@ -171,12 +217,14 @@ const ErrorHandler = {
   }
 };
 
+// Required environment variables
 const skillId = process.env.ALEXA_SKILL_ID;
 
 if (!skillId) {
   throw new Error("ALEXA_SKILL_ID is missing");
 }
 
+// Create Alexa skill
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(skillId)
   .addRequestHandlers(
@@ -189,17 +237,20 @@ const skill = Alexa.SkillBuilders.custom()
   .addErrorHandlers(ErrorHandler)
   .create();
 
+// Security: verify Alexa signature and timestamp
 const adapter = new ExpressAdapter(skill, true, true);
 
+// Health check
 app.get("/", (req, res) => {
   res.status(200).send("Assistant AI is running");
 });
 
+// Alexa endpoint
 app.post("/", adapter.getRequestHandlers());
 
+// Start server
 const PORT = process.env.PORT || 3000;
 
 app.listen(PORT, () => {
   console.log("Assistant AI server started on port " + PORT);
 });
-    
