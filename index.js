@@ -49,9 +49,10 @@ async function askGemini(question) {
           }],
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 500
+            maxOutputTokens: 400
           }
-        })
+        }),
+        signal: AbortSignal.timeout(18000)
       });
 
       const responseText = await response.text();
@@ -73,10 +74,11 @@ async function askGemini(question) {
 
       if (answer) {
         console.log("Gemini response received:", model);
+        console.log("Answer length:", answer.length);
         return answer;
       }
 
-      console.error("Gemini returned no text:", JSON.stringify(data));
+      console.error("Gemini returned no text:", responseText);
 
     } catch (error) {
       console.error(`Gemini ${model} error:`, error.message);
@@ -94,7 +96,7 @@ function cleanForAlexa(text) {
     .replace(/&/g, " و ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 7000);
+    .slice(0, 5000);
 }
 
 // Launch
@@ -122,9 +124,14 @@ const AskGeminiHandler = {
   },
 
   async handle(handlerInput) {
+    const request = handlerInput.requestEnvelope.request;
+    const slots = request.intent?.slots || {};
+
     const question =
-      handlerInput.requestEnvelope.request.intent
-        .slots?.question?.value || "";
+      slots.question?.value ||
+      slots.query?.value ||
+      slots.searchQuery?.value ||
+      "";
 
     if (!question.trim()) {
       return handlerInput.responseBuilder
@@ -138,9 +145,28 @@ const AskGeminiHandler = {
     const answer = await askGemini(question);
     const safeAnswer = cleanForAlexa(answer);
 
+    console.log("Sending answer to Alexa.");
+
     return handlerInput.responseBuilder
-      .speak(safeAnswer)
+      .speak(safeAnswer || "سامحني ما عنديش إجابة.")
       .reprompt("عندك سؤال آخر؟")
+      .getResponse();
+  }
+};
+
+// HelloWorldIntent
+const HelloWorldHandler = {
+  canHandle(handlerInput) {
+    const request = handlerInput.requestEnvelope.request;
+
+    return request.type === "IntentRequest" &&
+      request.intent?.name === "HelloWorldIntent";
+  },
+
+  handle(handlerInput) {
+    return handlerInput.responseBuilder
+      .speak("عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟")
+      .reprompt("شنوة تحب تسألني؟")
       .getResponse();
   }
 };
@@ -183,7 +209,7 @@ const StopHandler = {
 // Session ended
 const SessionEndedHandler = {
   canHandle(handlerInput) {
-    return handlerInput.requestEnvelope.request.type
+    return Alexa.getRequestType(handlerInput.requestEnvelope)
       === "SessionEndedRequest";
   },
 
@@ -193,7 +219,7 @@ const SessionEndedHandler = {
   }
 };
 
-// Catch all other requests
+// Fallback
 const FallbackRequestHandler = {
   canHandle() {
     return true;
@@ -230,19 +256,20 @@ const ErrorHandler = {
   }
 };
 
-// Required environment variables
+// Environment variables
 const skillId = process.env.ALEXA_SKILL_ID;
 
 if (!skillId) {
   throw new Error("ALEXA_SKILL_ID is missing");
 }
 
-// Create Alexa skill
+// Build skill
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(skillId)
   .addRequestHandlers(
     LaunchHandler,
     AskGeminiHandler,
+    HelloWorldHandler,
     HelpHandler,
     StopHandler,
     SessionEndedHandler,
@@ -251,7 +278,7 @@ const skill = Alexa.SkillBuilders.custom()
   .addErrorHandlers(ErrorHandler)
   .create();
 
-// Verify Alexa signature and timestamp
+// Alexa adapter
 const adapter = new ExpressAdapter(skill, true, true);
 
 // Health check
@@ -263,8 +290,8 @@ app.get("/", (req, res) => {
 app.post("/", adapter.getRequestHandlers());
 
 // Start server
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 10000;
 
-app.listen(PORT, () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log("Assistant AI server started on port " + PORT);
 });
