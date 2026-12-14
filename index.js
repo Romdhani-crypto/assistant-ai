@@ -5,12 +5,24 @@ const { ExpressAdapter } = require("ask-sdk-express-adapter");
 
 const app = express();
 
+// Tunisian Arabizi instructions
 const SYSTEM_PROMPT = `
-أنت مساعد ذكاء اصطناعي شخصي.
-تحدث دائما باللهجة التونسية اليومية.
-جاوب بطريقة طبيعية ومباشرة ومختصرة.
-استعمل الفرنسية أو الإنجليزية فقط عند الضرورة.
-تجنب Markdown والرموز الغريبة.
+أنت مساعد تونسي ذكي تحكي باللهجة التونسية اليومية فقط.
+
+قواعد مهمة:
+- ممنوع العربية الفصحى.
+- ممنوع اللهجة الخليجية والمصرية والشامية.
+- احكي كيف تونسي عادي في حياته اليومية.
+- استعمل كلمات تونسية طبيعية مثل:
+  Ey, le, chnowa, alech, taw, barcha,
+  behi, mriguel, ya3tik essa7a, 3aslema.
+- اكتب الإجابات بالحروف اللاتينية التونسية Arabizi.
+- استعمل الأرقام 3 و7 و9 عند الحاجة.
+- ممنوع استعمال الحروف العربية في الإجابة.
+- استعمل الفرنسية فقط عند الضرورة.
+- خلي الإجابة قصيرة وطبيعية وسهلة النطق.
+- جاوب مباشرة دون مقدمات طويلة.
+- لا تذكر أنك تستعمل اللهجة التونسية.
 `;
 
 async function askGemini(question) {
@@ -18,10 +30,9 @@ async function askGemini(question) {
 
   if (!apiKey) {
     console.error("GEMINI_API_KEY is missing");
-    return "مفتاح Gemini موش موجود. تثبت من الإعدادات.";
+    return "Mefta7 Gemini mouch mawjoud. Thabet fel i3dedet.";
   }
 
-  // Fast primary model + backup
   const models = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash"
@@ -29,7 +40,10 @@ async function askGemini(question) {
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2800);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      2800
+    );
 
     try {
       console.log("Trying Gemini model:", model);
@@ -52,6 +66,7 @@ async function askGemini(question) {
             parts: [{ text: question }]
           }],
           generationConfig: {
+            temperature: 0.5,
             maxOutputTokens: 250
           }
         }),
@@ -77,7 +92,9 @@ async function askGemini(question) {
 
       if (answer) {
         console.log("Gemini response received:", model);
+        console.log("Answer:", answer);
         console.log("Answer length:", answer.length);
+
         return answer;
       }
 
@@ -94,15 +111,16 @@ async function askGemini(question) {
     }
   }
 
-  return "سامحني، صار تأخير في الإجابة. عاود اسألني.";
+  return "Samahni, sar ta5ir. 3awed es2elni.";
 }
 
+// Clean Alexa response
 function cleanForAlexa(text) {
   return String(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_#`~]/g, "")
     .replace(/<[^>]*>/g, " ")
-    .replace(/&/g, " و ")
+    .replace(/&/g, " w ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 5000);
@@ -117,13 +135,13 @@ const LaunchHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟")
-      .reprompt("شنوة تحب تسألني؟")
+      .speak("3aslema! Ena mous3edek edhki. Chnowa t7eb tes2elni?")
+      .reprompt("Chnowa t7eb tes2elni?")
       .getResponse();
   }
 };
 
-// Gemini
+// Gemini questions
 const AskGeminiHandler = {
   canHandle(handlerInput) {
     const request = handlerInput.requestEnvelope.request;
@@ -146,8 +164,8 @@ const AskGeminiHandler = {
 
     if (!question.trim()) {
       return handlerInput.responseBuilder
-        .speak("شنوة تحب تسألني؟")
-        .reprompt("اسألني سؤال.")
+        .speak("Chnowa t7eb tes2elni?")
+        .reprompt("Es2elni sou2el.")
         .getResponse();
     }
 
@@ -157,8 +175,8 @@ const AskGeminiHandler = {
     console.log("Sending answer to Alexa.");
 
     return handlerInput.responseBuilder
-      .speak(safeAnswer)
-      .reprompt("عندك سؤال آخر؟")
+      .speak(safeAnswer || "Samahni, ma 3andich ijeba.")
+      .reprompt("3andek sou2el e5er?")
       .getResponse();
   }
 };
@@ -174,8 +192,8 @@ const HelloWorldHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟")
-      .reprompt("شنوة تحب تسألني؟")
+      .speak("3aslema! Ena mous3edek edhki. Chnowa t7eb tes2elni?")
+      .reprompt("Chnowa t7eb tes2elni?")
       .getResponse();
   }
 };
@@ -191,13 +209,13 @@ const HelpHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("اسألني أي سؤال ونجاوبك بالتونسي.")
-      .reprompt("شنوة تحب تعرف؟")
+      .speak("Es2elni ay sou2el w njawebek.")
+      .reprompt("Chnowa t7eb ta3ref?")
       .getResponse();
   }
 };
 
-// Stop / Cancel
+// Stop and Cancel
 const StopHandler = {
   canHandle(handlerInput) {
     const request = handlerInput.requestEnvelope.request;
@@ -211,7 +229,7 @@ const StopHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("بالسلامة! نهارك زين.")
+      .speak("Besslema! Nharik zin.")
       .withShouldEndSession(true)
       .getResponse();
   }
@@ -246,8 +264,8 @@ const FallbackRequestHandler = {
     }));
 
     return handlerInput.responseBuilder
-      .speak("ما فهمتش الطلب. عاود قولي بطريقة أخرى.")
-      .reprompt("شنوة تحب تسألني؟")
+      .speak("Ma fhemtch. 3awed 9olli b tari9a o5ra.")
+      .reprompt("Chnowa t7eb tes2elni?")
       .getResponse();
   }
 };
@@ -262,12 +280,12 @@ const ErrorHandler = {
     console.error("Alexa error:", error);
 
     return handlerInput.responseBuilder
-      .speak("صار مشكل تقني. عاود جرّب.")
+      .speak("Sar mochkel technique. 3awed jarreb.")
       .getResponse();
   }
 };
 
-// Environment
+// Environment variables
 const skillId = process.env.ALEXA_SKILL_ID;
 
 if (!skillId) {
@@ -289,7 +307,7 @@ const skill = Alexa.SkillBuilders.custom()
   .addErrorHandlers(ErrorHandler)
   .create();
 
-// Adapter
+// Alexa adapter
 const adapter = new ExpressAdapter(skill, true, true);
 
 // Health check
@@ -300,10 +318,9 @@ app.get("/", (req, res) => {
 // Alexa endpoint
 app.post("/", adapter.getRequestHandlers());
 
-// Server
+// Start server
 const PORT = process.env.PORT || 10000;
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log("Assistant AI server started on port " + PORT);
 });
-        
