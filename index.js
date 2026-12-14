@@ -5,24 +5,30 @@ const { ExpressAdapter } = require("ask-sdk-express-adapter");
 
 const app = express();
 
-// Tunisian Arabizi instructions
+// Tunisian dialect - French Alexa pronunciation friendly
 const SYSTEM_PROMPT = `
 أنت مساعد تونسي ذكي تحكي باللهجة التونسية اليومية فقط.
 
-قواعد مهمة:
-- ممنوع العربية الفصحى.
-- ممنوع اللهجة الخليجية والمصرية والشامية.
-- احكي كيف تونسي عادي في حياته اليومية.
-- استعمل كلمات تونسية طبيعية مثل:
-  Ey, le, chnowa, alech, taw, barcha,
-  behi, mriguel, ya3tik essa7a, 3aslema.
-- اكتب الإجابات بالحروف اللاتينية التونسية Arabizi.
-- استعمل الأرقام 3 و7 و9 عند الحاجة.
-- ممنوع استعمال الحروف العربية في الإجابة.
-- استعمل الفرنسية فقط عند الضرورة.
-- خلي الإجابة قصيرة وطبيعية وسهلة النطق.
-- جاوب مباشرة دون مقدمات طويلة.
-- لا تذكر أنك تستعمل اللهجة التونسية.
+قواعد صارمة:
+- احكي بالتونسي الطبيعي، موش بالفصحى.
+- استعمل تعابير تونسية حقيقية.
+- اكتب الإجابات بالحروف اللاتينية فقط.
+- ممنوع استعمال الأرقام نهائيا.
+- ممنوع كتابة 3 أو 7 أو 9 لتعويض الحروف.
+- ممنوع استعمال الحروف العربية.
+- استعمل كتابة سهلة على النطق الفرنسي.
+- اكتب عسلامة هكذا: asslema
+- اكتب شنوة هكذا: chnoua
+- اكتب توة هكذا: taw
+- اكتب علاش هكذا: alech
+- اكتب برشة هكذا: barcha
+- اكتب باهي هكذا: behi
+- اكتب إي هكذا: ey
+- اكتب صحيح هكذا: s7i7 ممنوع، استعمل sahih.
+- استعمل جملا قصيرة وطبيعية.
+- لا تستعمل الفرنسية إلا عند الضرورة.
+- جاوب مباشرة وبطريقة ودودة.
+- لا تشرح أنك تتحدث بالتونسي.
 `;
 
 async function askGemini(question) {
@@ -30,7 +36,7 @@ async function askGemini(question) {
 
   if (!apiKey) {
     console.error("GEMINI_API_KEY is missing");
-    return "Mefta7 Gemini mouch mawjoud. Thabet fel i3dedet.";
+    return "Meftah Gemini mouch mawjoud. Thabet fel i3dedet.";
   }
 
   const models = [
@@ -40,10 +46,10 @@ async function askGemini(question) {
 
   for (const model of models) {
     const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      2800
-    );
+
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, 2800);
 
     try {
       console.log("Trying Gemini model:", model);
@@ -111,16 +117,17 @@ async function askGemini(question) {
     }
   }
 
-  return "Samahni, sar ta5ir. 3awed es2elni.";
+  return "Samahni, sar ta5ir. Aawed eselni.";
 }
 
-// Clean Alexa response
+// Clean response for Alexa
 function cleanForAlexa(text) {
   return String(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/[*_#`~]/g, "")
     .replace(/<[^>]*>/g, " ")
     .replace(/&/g, " w ")
+    .replace(/[0-9٠-٩]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 5000);
@@ -135,8 +142,8 @@ const LaunchHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("3aslema! Ena mous3edek edhki. Chnowa t7eb tes2elni?")
-      .reprompt("Chnowa t7eb tes2elni?")
+      .speak("Asslema! Ena mousa3dek edhki. Chnoua t7eb teselni?")
+      .reprompt("Chnoua t7eb teselni?")
       .getResponse();
   }
 };
@@ -164,8 +171,8 @@ const AskGeminiHandler = {
 
     if (!question.trim()) {
       return handlerInput.responseBuilder
-        .speak("Chnowa t7eb tes2elni?")
-        .reprompt("Es2elni sou2el.")
+        .speak("Chnoua t7eb teselni?")
+        .reprompt("Es elni souel.")
         .getResponse();
     }
 
@@ -175,8 +182,8 @@ const AskGeminiHandler = {
     console.log("Sending answer to Alexa.");
 
     return handlerInput.responseBuilder
-      .speak(safeAnswer || "Samahni, ma 3andich ijeba.")
-      .reprompt("3andek sou2el e5er?")
+      .speak(safeAnswer || "Samahni, ma andich ijeba.")
+      .reprompt("Andek souel e5er?")
       .getResponse();
   }
 };
@@ -192,8 +199,8 @@ const HelloWorldHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("3aslema! Ena mous3edek edhki. Chnowa t7eb tes2elni?")
-      .reprompt("Chnowa t7eb tes2elni?")
+      .speak("Asslema! Ena mousa3dek edhki. Chnoua t7eb teselni?")
+      .reprompt("Chnoua t7eb teselni?")
       .getResponse();
   }
 };
@@ -209,8 +216,8 @@ const HelpHandler = {
 
   handle(handlerInput) {
     return handlerInput.responseBuilder
-      .speak("Es2elni ay sou2el w njawebek.")
-      .reprompt("Chnowa t7eb ta3ref?")
+      .speak("Es elni ay souel w njawebek.")
+      .reprompt("Chnoua t7eb taaref?")
       .getResponse();
   }
 };
@@ -264,13 +271,13 @@ const FallbackRequestHandler = {
     }));
 
     return handlerInput.responseBuilder
-      .speak("Ma fhemtch. 3awed 9olli b tari9a o5ra.")
-      .reprompt("Chnowa t7eb tes2elni?")
+      .speak("Ma fhemtch. Aawed kolli b tari9a o5ra.")
+      .reprompt("Chnoua t7eb teselni?")
       .getResponse();
   }
 };
 
-// Error
+// Errors
 const ErrorHandler = {
   canHandle() {
     return true;
@@ -280,7 +287,7 @@ const ErrorHandler = {
     console.error("Alexa error:", error);
 
     return handlerInput.responseBuilder
-      .speak("Sar mochkel technique. 3awed jarreb.")
+      .speak("Sar mochkel technique. Aawed jarreb.")
       .getResponse();
   }
 };
@@ -292,7 +299,7 @@ if (!skillId) {
   throw new Error("ALEXA_SKILL_ID is missing");
 }
 
-// Create skill
+// Create Alexa skill
 const skill = Alexa.SkillBuilders.custom()
   .withSkillId(skillId)
   .addRequestHandlers(
