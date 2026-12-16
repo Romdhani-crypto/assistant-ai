@@ -1,174 +1,133 @@
-
-const Alexa = require("ask-sdk-core");
 const express = require("express");
-const crypto = require("crypto");
+const Alexa = require("ask-sdk-core");
 const { ExpressAdapter } = require("ask-sdk-express-adapter");
+const crypto = require("crypto");
 
 const app = express();
-const audioFiles = new Map();
+app.use(express.json());
 
-// =====================================
-// FORCE TUNISIAN ARABIC
-// =====================================
+const PORT = process.env.PORT || 10000;
 
-function isArabic(handlerInput) {
-  return true;
-}
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const PUNICA_API_KEY = process.env.PUNICA_API_KEY;
 
-// =====================================
-// GEMINI SYSTEM PROMPT
-// =====================================
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-const SYSTEM_PROMPT_AR = `
-أنت مساعد تونسي ذكي تحكي باللهجة التونسية اليومية فقط.
+const GEMINI_TIMEOUT = 3500;
+const DIDO_TIMEOUT = 3500;
 
-القواعد:
-- احكي بالتونسي الطبيعي المستعمل في تونس.
-- استعمل الحروف العربية فقط.
-- ممنوع الفصحى والأسلوب الرسمي.
-- استعمل تعابير تونسية حقيقية وطبيعية.
-- اكتب الأعداد بالحروف العربية وليس بالأرقام.
-- استعمل جملا قصيرة وسهلة للنطق.
-- لا تستعمل الفرنسية إلا عند الضرورة.
-- جاوب مباشرة وبطريقة ودودة.
-- لا تشرح أنك تتحدث بالتونسي.
-- افهم الأسئلة والطلبات اليومية والنكت والقصص والألغاز.
-- إذا طلب المستخدم نكتة، احكيله نكتة تونسية.
-- إذا طلب قصة، احكيله قصة قصيرة وممتعة.
-- إذا طلب منك قول كلمة أو جملة، قلها مباشرة.
-- لا ترفض الطلبات العادية لمجرد أنها قصيرة.
-- تأكد من صحة المعلومات قبل الإجابة.
-- الدينار التونسي يساوي ألف مليم.
-`;
+const BASE_URL =
+  process.env.PUBLIC_BASE_URL ||
+  process.env.RENDER_EXTERNAL_URL ||
+  "https://assistant-ai-3mng.onrender.com";
 
-// =====================================
-// TEXT CLEANING
-// =====================================
+// Cache للصوت
+const audioCache = new Map();
 
+// تنظيف النص قبل إرساله للصوت
 function cleanText(text) {
-  return String(text)
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/[*_#\`~]/g, "")
-    .replace(/<[^>]*>/g, " ")
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/[*_#`]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 4500);
+    .trim();
 }
 
-function cleanFrench(text) {
-  return cleanText(text)
-    .replace(/[0-9٠-٩]/g, "")
-    .replace(/&/g, " w ")
-    .slice(0, 5000);
+// حماية النص داخل SSML
+function escapeSSML(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
 }
 
-// =====================================
-// GEMINI
-// =====================================
-
+// طلب Gemini مع مهلة محدودة
 async function askGemini(question) {
-  const apiKey = process.env.GEMINI_API_KEY;
-
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is missing");
+  if (!GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY missing");
   }
 
-  const models = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.5-flash"
-  ];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT);
 
-  for (const model of models) {
-    const controller = new AbortController();
+  try {
+    console.log("Sending question to Gemini:", question);
 
-    const timeout = setTimeout(() => {
-      controller.abort();
-    }, 8000);
-
-    try {
-      console.log("Trying Gemini model:", model);
-
-      const url =
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-      const response = await fetch(url, {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+      {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
+          "Content-Type": "application/json"
         },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT_AR }]
+            parts: [{
+              text:
+                "إنت مساعد تونسي ذكي. جاوب ديما باللهجة التونسية اليومية الطبيعية، موش بالفصحى وموش باللهجات الأخرى. استعمل الحروف العربية. خلي الإجابة واضحة وطبيعية ومختصرة. في القصص والنكت، احكي بطريقة ممتعة. اكتب الأرقام بالحروف العربية. ما تستعملش الفرنسية إلا عند الضرورة. معلومة مهمة: الدينار التونسي فيه ألف مليم."
+            }]
           },
           contents: [{
             role: "user",
             parts: [{ text: question }]
           }],
           generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 300
+            temperature: 0.8,
+            maxOutputTokens: 180
           }
         }),
         signal: controller.signal
-      });
-
-      const responseText = await response.text();
-
-      if (!response.ok) {
-        console.error(
-          `Gemini ${model} HTTP ${response.status}:`,
-          responseText
-        );
-        continue;
       }
+    );
 
-      const data = JSON.parse(responseText);
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Gemini HTTP ${response.status}: ${errorText}`);
+    }
 
-      const answer = data.candidates?.[0]?.content?.parts
+    const data = await response.json();
+
+    const answer =
+      data.candidates?.[0]?.content?.parts
         ?.map(part => part.text || "")
-        .join("")
+        .join(" ")
         .trim();
 
-      if (answer) {
-        console.log("Gemini response received:", model);
-        console.log("Answer:", answer);
-
-        return answer;
-      }
-
-      console.error("Gemini returned an empty answer:", model);
-
-    } catch (error) {
-      console.error(
-        `Gemini ${model} error:`,
-        error.name,
-        error.message
-      );
-    } finally {
-      clearTimeout(timeout);
+    if (!answer) {
+      throw new Error("Gemini returned an empty answer");
     }
-  }
 
-  return "سامحني، صار تأخير. عاود اسألني.";
+    console.log("Gemini answer ready.");
+    return cleanText(answer);
+
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-// =====================================
-// PUNICA DIDO WITH 4 SECOND TIMEOUT
-// =====================================
-
+// توليد صوت Dido
 async function createDidoAudio(text) {
-  const apiKey = process.env.PUNICA_API_KEY;
+  if (!PUNICA_API_KEY) {
+    throw new Error("PUNICA_API_KEY missing");
+  }
 
-  if (!apiKey) {
-    throw new Error("PUNICA_API_KEY is missing");
+  const cleaned = cleanText(text);
+
+  // استعمال الصوت المحفوظ إذا موجود
+  const cached = audioCache.get(cleaned);
+
+  if (cached && cached.expires > Date.now()) {
+    console.log("Using cached Dido audio.");
+    return cached.url;
   }
 
   const controller = new AbortController();
 
-  const didoTimeout = setTimeout(() => {
+  const timer = setTimeout(() => {
     controller.abort();
-  }, 4000);
+  }, DIDO_TIMEOUT);
 
   try {
     console.log("Sending text to Punica Dido...");
@@ -178,12 +137,12 @@ async function createDidoAudio(text) {
       {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${apiKey}`,
+          "Authorization": `Bearer ${PUNICA_API_KEY}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
           model: "dido",
-          input: text.slice(0, 4500),
+          input: cleaned,
           voice: "dido",
           language: "aeb",
           response_format: "mp3"
@@ -194,15 +153,10 @@ async function createDidoAudio(text) {
 
     if (!response.ok) {
       const errorText = await response.text();
-
-      throw new Error(
-        `Punica HTTP ${response.status}: ${errorText}`
-      );
+      throw new Error(`Punica HTTP ${response.status}: ${errorText}`);
     }
 
-    const audioBuffer = Buffer.from(
-      await response.arrayBuffer()
-    );
+    const audioBuffer = Buffer.from(await response.arrayBuffer());
 
     if (!audioBuffer.length) {
       throw new Error("Punica returned empty audio");
@@ -210,123 +164,89 @@ async function createDidoAudio(text) {
 
     const id = crypto.randomUUID();
 
-    audioFiles.set(id, {
+    audioCache.set(cleaned, {
+      id,
       buffer: audioBuffer,
-      expiresAt: Date.now() + 5 * 60 * 1000
+      expires: Date.now() + 5 * 60 * 1000,
+      url: `${BASE_URL}/audio/${id}.mp3`
     });
 
-    const baseUrl =
-      process.env.PUBLIC_BASE_URL ||
-      process.env.RENDER_EXTERNAL_URL ||
-      "https://assistant-ai-3mng.onrender.com";
+    console.log("Dido audio generated:", audioBuffer.length, "bytes");
 
-    const audioUrl = `${baseUrl}/audio/${id}.mp3`;
+    return `${BASE_URL}/audio/${id}.mp3`;
 
-    console.log(
-      "Dido audio generated:",
-      audioBuffer.length,
-      "bytes"
-    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// رابط الصوت الذي تستعمله Alexa
+app.get("/audio/:id.mp3", (req, res) => {
+  const id = req.params.id;
+
+  for (const [text, item] of audioCache.entries()) {
+    if (item.id === id && item.expires > Date.now()) {
+      res.set({
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "public, max-age=300",
+        "Accept-Ranges": "bytes"
+      });
+
+      return res.send(item.buffer);
+    }
+  }
+
+  return res.status(404).send("Audio not found");
+});
+
+// حذف الأصوات القديمة
+setInterval(() => {
+  const now = Date.now();
+
+  for (const [text, item] of audioCache.entries()) {
+    if (item.expires < now) {
+      audioCache.delete(text);
+    }
+  }
+}, 60000);
+
+// إنشاء الرد بصوت Dido أو صوت Alexa الاحتياطي
+async function buildSpeech(handlerInput, text) {
+  const cleaned = cleanText(text);
+
+  console.log("Preparing Dido speech...");
+
+  try {
+    const audioUrl = await createDidoAudio(cleaned);
 
     console.log("Dido audio URL:", audioUrl);
 
-    return audioUrl;
+    const ssml =
+      `<speak><audio src="${audioUrl}"/></speak>`;
+
+    return handlerInput.responseBuilder
+      .speak(ssml)
+      .reprompt("تفضل، شنوة تحب تسألني؟")
+      .withShouldEndSession(false)
+      .getResponse();
 
   } catch (error) {
-    if (error.name === "AbortError") {
-      console.error(
-        "Dido timeout: Punica took more than 4 seconds."
-      );
-    } else {
-      console.error(
-        "Dido generation error:",
-        error.message
-      );
-    }
-
-    throw error;
-
-  } finally {
-    clearTimeout(didoTimeout);
-  }
-}
-
-// =====================================
-// SERVE MP3 AUDIO
-// =====================================
-
-app.get("/audio/:id.mp3", (req, res) => {
-  const id = req.params.id;
-  const audio = audioFiles.get(id);
-
-  if (!audio || Date.now() > audio.expiresAt) {
-    audioFiles.delete(id);
-    return res.status(404).send("Audio expired");
-  }
-
-  res.set({
-    "Content-Type": "audio/mpeg",
-    "Content-Length": audio.buffer.length,
-    "Cache-Control": "public, max-age=300"
-  });
-
-  return res.send(audio.buffer);
-});
-
-// =====================================
-// BUILD SPEECH
-// =====================================
-
-async function buildSpeech(
-  handlerInput,
-  text,
-  endSession = false
-) {
-  let speech;
-
-  try {
-    console.log("Preparing Dido speech...");
-
-    const audioUrl = await createDidoAudio(
-      cleanText(text)
-    );
-
-    speech = `<speak><audio src="${audioUrl}"/></speak>`;
-
-    console.log("Dido speech ready.");
-
-  } catch (error) {
-    console.error("Dido generation failed:", error);
-
+    console.log("Dido generation failed:", error.message);
     console.log("Using Alexa voice as fallback.");
 
-    speech = cleanFrench(text);
-  }
-
-  const builder = handlerInput.responseBuilder.speak(
-    speech || "Samahni."
-  );
-
-  if (endSession) {
-    builder.withShouldEndSession(true);
-  } else {
-    builder
+    return handlerInput.responseBuilder
+      .speak(`<speak>${escapeSSML(cleaned)}</speak>`)
       .reprompt("تفضل، شنوة تحب تسألني؟")
-      .withShouldEndSession(false);
+      .withShouldEndSession(false)
+      .getResponse();
   }
-
-  return builder.getResponse();
 }
 
-// =====================================
-// LAUNCH HANDLER
-// =====================================
-
-const LaunchHandler = {
+// فتح المساعد
+const LaunchRequestHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(
-      handlerInput.requestEnvelope
-    ) === "LaunchRequest";
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+      "LaunchRequest";
   },
 
   async handle(handlerInput) {
@@ -339,62 +259,55 @@ const LaunchHandler = {
   }
 };
 
-// =====================================
-// ASK GEMINI HANDLER
-// =====================================
-
+// استقبال الأسئلة وإرسالها إلى Gemini
 const AskGeminiHandler = {
   canHandle(handlerInput) {
-    const request =
-      handlerInput.requestEnvelope.request;
-
-    return request.type === "IntentRequest" &&
-      request.intent?.name === "AskGeminiIntent";
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+        "IntentRequest" &&
+      Alexa.getIntentName(handlerInput.requestEnvelope) ===
+        "AskGeminiIntent";
   },
 
   async handle(handlerInput) {
     console.log("AskGeminiIntent handler started.");
 
-    const slots =
-      handlerInput.requestEnvelope.request.intent?.slots || {};
-
     const question =
-      slots.question?.value ||
-      slots.query?.value ||
-      slots.searchQuery?.value ||
-      "";
+      handlerInput.requestEnvelope.request.intent.slots?.question?.value;
 
     console.log("Alexa question received:", question);
 
-    if (!question.trim()) {
+    if (!question || !question.trim()) {
       return buildSpeech(
         handlerInput,
-        "شنوة تحب تسألني؟"
+        "ما فهمتش السؤال. عاود قولي شنوة تحب تعرف."
       );
     }
 
-    console.log("Sending question to Gemini...");
+    try {
+      const answer = await askGemini(question);
 
-    const answer = await askGemini(question);
+      console.log("Sending answer to Dido.");
 
-    console.log("Gemini answer ready.");
-    console.log("Sending answer to Dido.");
+      return buildSpeech(handlerInput, answer);
 
-    return buildSpeech(handlerInput, answer);
+    } catch (error) {
+      console.log("Gemini error:", error.message);
+
+      return buildSpeech(
+        handlerInput,
+        "سامحني، ما نجمتش نجاوبك توّة. عاود جرّب بعد شوية."
+      );
+    }
   }
 };
 
-// =====================================
-// HELLO WORLD HANDLER
-// =====================================
-
+// التحية
 const HelloWorldHandler = {
   canHandle(handlerInput) {
-    const request =
-      handlerInput.requestEnvelope.request;
-
-    return request.type === "IntentRequest" &&
-      request.intent?.name === "HelloWorldIntent";
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+        "IntentRequest" &&
+      Alexa.getIntentName(handlerInput.requestEnvelope) ===
+        "HelloWorldIntent";
   },
 
   async handle(handlerInput) {
@@ -407,200 +320,133 @@ const HelloWorldHandler = {
   }
 };
 
-// =====================================
-// HELP HANDLER
-// =====================================
-
+// المساعدة
 const HelpHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(
-      handlerInput.requestEnvelope
-    ) === "IntentRequest" &&
-      Alexa.getIntentName(
-        handlerInput.requestEnvelope
-      ) === "AMAZON.HelpIntent";
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+        "IntentRequest" &&
+      Alexa.getIntentName(handlerInput.requestEnvelope) ===
+        "AMAZON.HelpIntent";
   },
 
   async handle(handlerInput) {
-    console.log("HelpIntent received.");
-
     return buildSpeech(
       handlerInput,
-      "اسألني على أي موضوع، ونجاوبك بالتونسي."
+      "اسألني على أي موضوع تحب، ونحاول نعاونك."
     );
   }
 };
 
-// =====================================
-// STOP AND CANCEL HANDLER
-// =====================================
-
-const StopHandler = {
+// إيقاف المساعد
+const StopCancelHandler = {
   canHandle(handlerInput) {
-    const request =
-      handlerInput.requestEnvelope.request;
-
-    return request.type === "IntentRequest" &&
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+        "IntentRequest" &&
       [
         "AMAZON.StopIntent",
         "AMAZON.CancelIntent"
-      ].includes(request.intent?.name);
+      ].includes(
+        Alexa.getIntentName(handlerInput.requestEnvelope)
+      );
+  },
+
+  handle(handlerInput) {
+    console.log("Stop or Cancel received.");
+
+    return handlerInput.responseBuilder
+      .speak("بالسلامة، نهارك زين!")
+      .withShouldEndSession(true)
+      .getResponse();
+  }
+};
+
+// عدم فهم الطلب
+const FallbackHandler = {
+  canHandle(handlerInput) {
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+        "IntentRequest" &&
+      Alexa.getIntentName(handlerInput.requestEnvelope) ===
+        "AMAZON.FallbackIntent";
   },
 
   async handle(handlerInput) {
-    console.log("Stop or Cancel received.");
-
     return buildSpeech(
       handlerInput,
-      "بالسلامة! نهارك زين.",
-      true
+      "سامحني، ما فهمتش شنوة تقصد. عاود اسألني بطريقة أخرى."
     );
   }
 };
 
-// =====================================
-// SESSION ENDED HANDLER
-// =====================================
-
+// نهاية الجلسة
 const SessionEndedHandler = {
   canHandle(handlerInput) {
-    return Alexa.getRequestType(
-      handlerInput.requestEnvelope
-    ) === "SessionEndedRequest";
+    return Alexa.getRequestType(handlerInput.requestEnvelope) ===
+      "SessionEndedRequest";
   },
 
   handle(handlerInput) {
     console.log("Alexa session ended.");
-
     return handlerInput.responseBuilder.getResponse();
   }
 };
 
-// =====================================
-// FALLBACK HANDLER
-// =====================================
-
-const FallbackRequestHandler = {
-  canHandle() {
-    return true;
-  },
-
-  async handle(handlerInput) {
-    const request =
-      handlerInput.requestEnvelope.request;
-
-    console.log(
-      "UNHANDLED REQUEST:",
-      JSON.stringify({
-        type: request.type,
-        intent: request.intent?.name,
-        slots: request.intent?.slots
-      })
-    );
-
-    return buildSpeech(
-      handlerInput,
-      "ما فهمتكش. عاود قلّي بطريقة أخرى."
-    );
-  }
-};
-
-// =====================================
-// ERROR HANDLER
-// =====================================
-
+// معالجة الأخطاء
 const ErrorHandler = {
   canHandle() {
     return true;
   },
 
-  async handle(handlerInput, error) {
-    console.error("Alexa error:", error);
+  handle(handlerInput, error) {
+    console.log("Alexa error:", error.message);
 
-    return buildSpeech(
-      handlerInput,
-      "سامحني، صار مشكل تقني. عاود جرّب."
+    return handlerInput.responseBuilder
+      .speak("سامحني، صار مشكل. عاود جرّب.")
+      .withShouldEndSession(true)
+      .getResponse();
+  }
+};
+
+// تسجيل الطلبات في Logs
+const RequestLogger = {
+  process(handlerInput) {
+    const request = handlerInput.requestEnvelope.request;
+
+    console.log(
+      "ALEXA REQUEST:",
+      JSON.stringify({
+        type: request.type,
+        locale: handlerInput.requestEnvelope.request.locale,
+        intent: request.intent?.name,
+        slots: request.intent?.slots
+      })
     );
   }
 };
 
-// =====================================
-// ENVIRONMENT VARIABLES
-// =====================================
-
-const skillId = process.env.ALEXA_SKILL_ID;
-
-if (!skillId) {
-  throw new Error("ALEXA_SKILL_ID is missing");
-}
-
-// =====================================
-// CREATE SKILL
-// =====================================
-
+// إنشاء Alexa Skill
 const skill = Alexa.SkillBuilders.custom()
-
-  .withSkillId(skillId)
-
-  .addRequestInterceptors({
-    process(handlerInput) {
-      const request =
-        handlerInput.requestEnvelope.request;
-
-      console.log(
-        "ALEXA REQUEST:",
-        JSON.stringify({
-          type: request.type,
-          locale: request.locale,
-          intent: request.intent?.name,
-          slots: request.intent?.slots
-        })
-      );
-    }
-  })
-
+  .addRequestInterceptors(RequestLogger)
   .addRequestHandlers(
-    LaunchHandler,
+    LaunchRequestHandler,
     AskGeminiHandler,
     HelloWorldHandler,
     HelpHandler,
-    StopHandler,
-    SessionEndedHandler,
-    FallbackRequestHandler
+    StopCancelHandler,
+    FallbackHandler,
+    SessionEndedHandler
   )
-
   .addErrorHandlers(ErrorHandler)
-
   .create();
 
-// =====================================
-// ALEXA ADAPTER
-// =====================================
-
+// ربط Alexa مع Express
 const adapter = new ExpressAdapter(skill, true, true);
-
-// =====================================
-// HEALTH CHECK
-// =====================================
-
-app.get("/", (req, res) => {
-  res.status(200).send("Assistant AI is running");
-});
-
-// =====================================
-// ALEXA ENDPOINT
-// =====================================
 
 app.post("/", adapter.getRequestHandlers());
 
-// =====================================
-// START SERVER
-// =====================================
-
-const PORT = process.env.PORT || 10000;
+app.get("/", (req, res) => {
+  res.send("Assistant AI is running.");
+});
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(
-    "Assistant AI server started on port " + PORT
-  );
+  console.log(`Assistant AI running on port ${PORT}`);
 });
