@@ -1,4 +1,3 @@
-
 const Alexa = require("ask-sdk-core");
 const express = require("express");
 const crypto = require("crypto");
@@ -212,9 +211,13 @@ async function createDidoAudio(text) {
     process.env.RENDER_EXTERNAL_URL ||
     "https://assistant-ai-3mng.onrender.com";
 
+  const audioUrl = `${baseUrl}/audio/${id}.mp3`;
+
+  // Diagnostic logs
+  console.log("Dido audio URL:", audioUrl);
   console.log("Dido audio generated:", audioBuffer.length, "bytes");
 
-  return `${baseUrl}/audio/${id}.mp3`;
+  return audioUrl;
 }
 
 // Serve the generated MP3 to Alexa
@@ -250,7 +253,6 @@ async function buildSpeech(handlerInput, text, endSession = false) {
     } catch (error) {
       console.error("Dido generation failed:", error);
 
-      // Fallback if Dido is unavailable
       speech = cleanFrench(text);
     }
   } else {
