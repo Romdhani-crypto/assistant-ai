@@ -8,17 +8,15 @@ const app = express();
 const audioFiles = new Map();
 
 // =====================================
-// TUNISIAN ARABIC MODE
+// FORCE TUNISIAN ARABIC
 // =====================================
 
-// Force Tunisian Arabic for ALL Alexa locales.
-// Dido will be attempted for every response.
 function isArabic(handlerInput) {
   return true;
 }
 
 // =====================================
-// GEMINI PROMPT
+// GEMINI SYSTEM PROMPT
 // =====================================
 
 const SYSTEM_PROMPT_AR = `
@@ -34,7 +32,7 @@ const SYSTEM_PROMPT_AR = `
 - لا تستعمل الفرنسية إلا عند الضرورة.
 - جاوب مباشرة وبطريقة ودودة.
 - لا تشرح أنك تتحدث بالتونسي.
-- افهم الأسئلة والطلبات اليومية، والنكت والقصص والألغاز.
+- افهم الأسئلة والطلبات اليومية والنكت والقصص والألغاز.
 - إذا طلب المستخدم نكتة، احكيله نكتة تونسية.
 - إذا طلب قصة، احكيله قصة قصيرة وممتعة.
 - إذا طلب منك قول كلمة أو جملة، قلها مباشرة.
@@ -85,7 +83,7 @@ async function askGemini(question) {
 
     const timeout = setTimeout(() => {
       controller.abort();
-    }, 2800);
+    }, 8000);
 
     try {
       console.log("Trying Gemini model:", model);
@@ -156,7 +154,7 @@ async function askGemini(question) {
 }
 
 // =====================================
-// PUNICA DIDO AUDIO
+// PUNICA DIDO WITH 4 SECOND TIMEOUT
 // =====================================
 
 async function createDidoAudio(text) {
@@ -166,68 +164,95 @@ async function createDidoAudio(text) {
     throw new Error("PUNICA_API_KEY is missing");
   }
 
-  console.log("Sending text to Punica Dido...");
+  const controller = new AbortController();
 
-  const response = await fetch(
-    "https://punica.tn/api/v1/audio/speech",
-    {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: "dido",
-        input: text.slice(0, 4500),
-        voice: "dido",
-        language: "aeb",
-        response_format: "mp3"
-      })
-    }
-  );
+  const didoTimeout = setTimeout(() => {
+    controller.abort();
+  }, 4000);
 
-  if (!response.ok) {
-    const errorText = await response.text();
+  try {
+    console.log("Sending text to Punica Dido...");
 
-    console.error(
-      "Punica error:",
-      response.status,
-      errorText
+    const response = await fetch(
+      "https://punica.tn/api/v1/audio/speech",
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: "dido",
+          input: text.slice(0, 4500),
+          voice: "dido",
+          language: "aeb",
+          response_format: "mp3"
+        }),
+        signal: controller.signal
+      }
     );
 
-    throw new Error(`Punica HTTP ${response.status}`);
+    if (!response.ok) {
+      const errorText = await response.text();
+
+      throw new Error(
+        `Punica HTTP ${response.status}: ${errorText}`
+      );
+    }
+
+    const audioBuffer = Buffer.from(
+      await response.arrayBuffer()
+    );
+
+    if (!audioBuffer.length) {
+      throw new Error("Punica returned empty audio");
+    }
+
+    const id = crypto.randomUUID();
+
+    audioFiles.set(id, {
+      buffer: audioBuffer,
+      expiresAt: Date.now() + 5 * 60 * 1000
+    });
+
+    const baseUrl =
+      process.env.PUBLIC_BASE_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      "https://assistant-ai-3mng.onrender.com";
+
+    const audioUrl = `${baseUrl}/audio/${id}.mp3`;
+
+    console.log(
+      "Dido audio generated:",
+      audioBuffer.length,
+      "bytes"
+    );
+
+    console.log("Dido audio URL:", audioUrl);
+
+    return audioUrl;
+
+  } catch (error) {
+    if (error.name === "AbortError") {
+      console.error(
+        "Dido timeout: Punica took more than 4 seconds."
+      );
+    } else {
+      console.error(
+        "Dido generation error:",
+        error.message
+      );
+    }
+
+    throw error;
+
+  } finally {
+    clearTimeout(didoTimeout);
   }
-
-  const audioBuffer = Buffer.from(
-    await response.arrayBuffer()
-  );
-
-  if (!audioBuffer.length) {
-    throw new Error("Punica returned empty audio");
-  }
-
-  const id = crypto.randomUUID();
-
-  audioFiles.set(id, {
-    buffer: audioBuffer,
-    expiresAt: Date.now() + 5 * 60 * 1000
-  });
-
-  const baseUrl =
-    process.env.PUBLIC_BASE_URL ||
-    process.env.RENDER_EXTERNAL_URL ||
-    "https://assistant-ai-3mng.onrender.com";
-
-  const audioUrl = `${baseUrl}/audio/${id}.mp3`;
-
-  console.log("Dido audio URL:", audioUrl);
-  console.log("Dido audio generated:", audioBuffer.length, "bytes");
-
-  return audioUrl;
 }
 
 // =====================================
-// SERVE GENERATED MP3
+// SERVE MP3 AUDIO
 // =====================================
 
 app.get("/audio/:id.mp3", (req, res) => {
@@ -262,7 +287,9 @@ async function buildSpeech(
   try {
     console.log("Preparing Dido speech...");
 
-    const audioUrl = await createDidoAudio(cleanText(text));
+    const audioUrl = await createDidoAudio(
+      cleanText(text)
+    );
 
     speech = `<speak><audio src="${audioUrl}"/></speak>`;
 
@@ -292,7 +319,7 @@ async function buildSpeech(
 }
 
 // =====================================
-// LAUNCH
+// LAUNCH HANDLER
 // =====================================
 
 const LaunchHandler = {
@@ -305,20 +332,21 @@ const LaunchHandler = {
   async handle(handlerInput) {
     console.log("LaunchRequest received.");
 
-    const greeting =
-      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟";
-
-    return buildSpeech(handlerInput, greeting);
+    return buildSpeech(
+      handlerInput,
+      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟"
+    );
   }
 };
 
 // =====================================
-// ASK GEMINI
+// ASK GEMINI HANDLER
 // =====================================
 
 const AskGeminiHandler = {
   canHandle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
+    const request =
+      handlerInput.requestEnvelope.request;
 
     return request.type === "IntentRequest" &&
       request.intent?.name === "AskGeminiIntent";
@@ -357,12 +385,13 @@ const AskGeminiHandler = {
 };
 
 // =====================================
-// HELLO WORLD
+// HELLO WORLD HANDLER
 // =====================================
 
 const HelloWorldHandler = {
   canHandle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
+    const request =
+      handlerInput.requestEnvelope.request;
 
     return request.type === "IntentRequest" &&
       request.intent?.name === "HelloWorldIntent";
@@ -371,15 +400,15 @@ const HelloWorldHandler = {
   async handle(handlerInput) {
     console.log("HelloWorldIntent received.");
 
-    const message =
-      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟";
-
-    return buildSpeech(handlerInput, message);
+    return buildSpeech(
+      handlerInput,
+      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟"
+    );
   }
 };
 
 // =====================================
-// HELP
+// HELP HANDLER
 // =====================================
 
 const HelpHandler = {
@@ -403,12 +432,13 @@ const HelpHandler = {
 };
 
 // =====================================
-// STOP AND CANCEL
+// STOP AND CANCEL HANDLER
 // =====================================
 
 const StopHandler = {
   canHandle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
+    const request =
+      handlerInput.requestEnvelope.request;
 
     return request.type === "IntentRequest" &&
       [
@@ -429,7 +459,7 @@ const StopHandler = {
 };
 
 // =====================================
-// SESSION ENDED
+// SESSION ENDED HANDLER
 // =====================================
 
 const SessionEndedHandler = {
@@ -447,7 +477,7 @@ const SessionEndedHandler = {
 };
 
 // =====================================
-// FALLBACK
+// FALLBACK HANDLER
 // =====================================
 
 const FallbackRequestHandler = {
@@ -456,7 +486,8 @@ const FallbackRequestHandler = {
   },
 
   async handle(handlerInput) {
-    const request = handlerInput.requestEnvelope.request;
+    const request =
+      handlerInput.requestEnvelope.request;
 
     console.log(
       "UNHANDLED REQUEST:",
