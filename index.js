@@ -8,7 +8,17 @@ const app = express();
 const audioFiles = new Map();
 
 // =====================================
-// TUNISIAN ARABIC PROMPTS
+// TUNISIAN ARABIC MODE
+// =====================================
+
+// Force Tunisian Arabic for ALL Alexa locales.
+// Dido will be attempted for every response.
+function isArabic(handlerInput) {
+  return true;
+}
+
+// =====================================
+// GEMINI PROMPT
 // =====================================
 
 const SYSTEM_PROMPT_AR = `
@@ -24,39 +34,14 @@ const SYSTEM_PROMPT_AR = `
 - لا تستعمل الفرنسية إلا عند الضرورة.
 - جاوب مباشرة وبطريقة ودودة.
 - لا تشرح أنك تتحدث بالتونسي.
+- افهم الأسئلة والطلبات اليومية، والنكت والقصص والألغاز.
+- إذا طلب المستخدم نكتة، احكيله نكتة تونسية.
+- إذا طلب قصة، احكيله قصة قصيرة وممتعة.
+- إذا طلب منك قول كلمة أو جملة، قلها مباشرة.
+- لا ترفض الطلبات العادية لمجرد أنها قصيرة.
+- تأكد من صحة المعلومات قبل الإجابة.
+- الدينار التونسي يساوي ألف مليم.
 `;
-
-const SYSTEM_PROMPT_FR = `
-أنت مساعد تونسي ذكي تحكي باللهجة التونسية اليومية.
-
-القواعد:
-- اكتب بالحروف اللاتينية فقط.
-- ممنوع الحروف العربية.
-- ممنوع الأرقام.
-- استعمل كتابة سهلة على النطق الفرنسي.
-- اكتب عسلامة: asslema
-- اكتب شنوة: chnoua
-- اكتب توة: taw
-- اكتب علاش: alech
-- اكتب برشة: barcha
-- اكتب باهي: behi
-- اكتب إي: ey
-- اكتب صحيح: sahih
-- استعمل جملا قصيرة وطبيعية.
-- لا تستعمل الفرنسية إلا عند الضرورة.
-- جاوب مباشرة وبطريقة ودودة.
-`;
-
-// =====================================
-// LANGUAGE DETECTION
-// =====================================
-
-function isArabic(handlerInput) {
-  const locale =
-    handlerInput.requestEnvelope.request.locale || "";
-
-  return locale.toLowerCase().startsWith("ar");
-}
 
 // =====================================
 // TEXT CLEANING
@@ -83,16 +68,12 @@ function cleanFrench(text) {
 // GEMINI
 // =====================================
 
-async function askGemini(question, arabic) {
+async function askGemini(question) {
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is missing");
   }
-
-  const systemPrompt = arabic
-    ? SYSTEM_PROMPT_AR
-    : SYSTEM_PROMPT_FR;
 
   const models = [
     "gemini-3.5-flash-lite",
@@ -120,15 +101,15 @@ async function askGemini(question, arabic) {
         },
         body: JSON.stringify({
           systemInstruction: {
-            parts: [{ text: systemPrompt }]
+            parts: [{ text: SYSTEM_PROMPT_AR }]
           },
           contents: [{
             role: "user",
             parts: [{ text: question }]
           }],
           generationConfig: {
-            temperature: 0.5,
-            maxOutputTokens: 250
+            temperature: 0.7,
+            maxOutputTokens: 300
           }
         }),
         signal: controller.signal
@@ -171,9 +152,7 @@ async function askGemini(question, arabic) {
     }
   }
 
-  return arabic
-    ? "سامحني، صار تأخير. عاود اسألني."
-    : "Samahni, sar ta5ir. Aawed eselni.";
+  return "سامحني، صار تأخير. عاود اسألني.";
 }
 
 // =====================================
@@ -248,7 +227,7 @@ async function createDidoAudio(text) {
 }
 
 // =====================================
-// SERVE MP3 FILES
+// SERVE GENERATED MP3
 // =====================================
 
 app.get("/audio/:id.mp3", (req, res) => {
@@ -270,7 +249,7 @@ app.get("/audio/:id.mp3", (req, res) => {
 });
 
 // =====================================
-// BUILD SPEECH AND KEEP SESSION OPEN
+// BUILD SPEECH
 // =====================================
 
 async function buildSpeech(
@@ -278,24 +257,22 @@ async function buildSpeech(
   text,
   endSession = false
 ) {
-  const arabic = isArabic(handlerInput);
   let speech;
 
-  if (arabic) {
-    try {
-      const audioUrl = await createDidoAudio(cleanText(text));
+  try {
+    console.log("Preparing Dido speech...");
 
-      speech = `<speak><audio src="${audioUrl}"/></speak>`;
+    const audioUrl = await createDidoAudio(cleanText(text));
 
-    } catch (error) {
-      console.error("Dido generation failed:", error);
+    speech = `<speak><audio src="${audioUrl}"/></speak>`;
 
-      console.log("Using Alexa voice as fallback.");
+    console.log("Dido speech ready.");
 
-      speech = cleanFrench(text);
-    }
+  } catch (error) {
+    console.error("Dido generation failed:", error);
 
-  } else {
+    console.log("Using Alexa voice as fallback.");
+
     speech = cleanFrench(text);
   }
 
@@ -305,14 +282,9 @@ async function buildSpeech(
 
   if (endSession) {
     builder.withShouldEndSession(true);
-
   } else {
-    const repromptText = arabic
-      ? "تفضل، شنوة تحب تسألني؟"
-      : "Tafaddhel, chnoua t7eb teselni?";
-
     builder
-      .reprompt(repromptText)
+      .reprompt("تفضل، شنوة تحب تسألني؟")
       .withShouldEndSession(false);
   }
 
@@ -333,9 +305,8 @@ const LaunchHandler = {
   async handle(handlerInput) {
     console.log("LaunchRequest received.");
 
-    const greeting = isArabic(handlerInput)
-      ? "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟"
-      : "Asslema! Ena mousa3dek edhki. Chnoua t7eb teselni?";
+    const greeting =
+      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟";
 
     return buildSpeech(handlerInput, greeting);
   }
@@ -368,21 +339,18 @@ const AskGeminiHandler = {
     console.log("Alexa question received:", question);
 
     if (!question.trim()) {
-      const message = isArabic(handlerInput)
-        ? "شنوة تحب تسألني؟"
-        : "Chnoua t7eb teselni?";
-
-      return buildSpeech(handlerInput, message);
+      return buildSpeech(
+        handlerInput,
+        "شنوة تحب تسألني؟"
+      );
     }
-
-    const arabic = isArabic(handlerInput);
 
     console.log("Sending question to Gemini...");
 
-    const answer = await askGemini(question, arabic);
+    const answer = await askGemini(question);
 
     console.log("Gemini answer ready.");
-    console.log("Sending answer to speech engine.");
+    console.log("Sending answer to Dido.");
 
     return buildSpeech(handlerInput, answer);
   }
@@ -403,9 +371,8 @@ const HelloWorldHandler = {
   async handle(handlerInput) {
     console.log("HelloWorldIntent received.");
 
-    const message = isArabic(handlerInput)
-      ? "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟"
-      : "Asslema! Ena mousa3dek edhki. Chnoua t7eb teselni?";
+    const message =
+      "عسلامة! أنا مساعدك الذكي. شنوة تحب تسألني؟";
 
     return buildSpeech(handlerInput, message);
   }
@@ -428,11 +395,10 @@ const HelpHandler = {
   async handle(handlerInput) {
     console.log("HelpIntent received.");
 
-    const message = isArabic(handlerInput)
-      ? "اسألني على أي موضوع، ونجاوبك بالتونسي."
-      : "Es elni ay souel w njawebek.";
-
-    return buildSpeech(handlerInput, message);
+    return buildSpeech(
+      handlerInput,
+      "اسألني على أي موضوع، ونجاوبك بالتونسي."
+    );
   }
 };
 
@@ -454,11 +420,11 @@ const StopHandler = {
   async handle(handlerInput) {
     console.log("Stop or Cancel received.");
 
-    const message = isArabic(handlerInput)
-      ? "بالسلامة! نهارك زين."
-      : "Besslema! Nharik zin.";
-
-    return buildSpeech(handlerInput, message, true);
+    return buildSpeech(
+      handlerInput,
+      "بالسلامة! نهارك زين.",
+      true
+    );
   }
 };
 
@@ -501,11 +467,10 @@ const FallbackRequestHandler = {
       })
     );
 
-    const message = isArabic(handlerInput)
-      ? "ما فهمتكش. عاود قلّي بطريقة أخرى."
-      : "Ma fhemtch. Aawed kolli b tari9a o5ra.";
-
-    return buildSpeech(handlerInput, message);
+    return buildSpeech(
+      handlerInput,
+      "ما فهمتكش. عاود قلّي بطريقة أخرى."
+    );
   }
 };
 
@@ -521,11 +486,10 @@ const ErrorHandler = {
   async handle(handlerInput, error) {
     console.error("Alexa error:", error);
 
-    const message = isArabic(handlerInput)
-      ? "سامحني، صار مشكل تقني. عاود جرّب."
-      : "Sar mochkel technique. Aawed jarreb.";
-
-    return buildSpeech(handlerInput, message);
+    return buildSpeech(
+      handlerInput,
+      "سامحني، صار مشكل تقني. عاود جرّب."
+    );
   }
 };
 
@@ -540,7 +504,7 @@ if (!skillId) {
 }
 
 // =====================================
-// CREATE ALEXA SKILL
+// CREATE SKILL
 // =====================================
 
 const skill = Alexa.SkillBuilders.custom()
